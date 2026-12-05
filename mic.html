@@ -1,0 +1,24 @@
+<!-- Suggested by Claude AI -->
+<button id="go">Start</button>
+<script type="module">
+document.querySelector('#go').onclick = async () => {
+  // Ask permission first so device labels are visible
+  const tmp = await navigator.mediaDevices.getUserMedia({audio: true});
+  tmp.getTracks().forEach(t => t.stop());
+
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const inputs = devices.filter(d => d.kind === 'audioinput');
+  const usb = inputs.find(d => /usb/i.test(d.label));
+  if (!usb) return alert(inputs.map(d => d.label).join('\n'));
+
+  const stream = await navigator.mediaDevices.getUserMedia({audio: {
+    deviceId: {exact: usb.deviceId},
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false
+  }});
+  const ctx = new AudioContext({latencyHint: 'interactive'});
+  ctx.createMediaStreamSource(stream).connect(ctx.destination);
+  await ctx.resume();
+};
+</script>
