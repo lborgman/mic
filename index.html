@@ -1,61 +1,79 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#ffffff">
-  <title>Connect a mic</title>
-</head>
-<body>
-  <main>
-    <h1>Connect a mic</h1>
-    <p>Select Start to grant microphone access and connect the first USB microphone found.</p>
-    <button id="go" type="button">Start</button>
-    <p id="status" role="status" aria-live="polite"></p>
-  </main>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mic passthrough</title>
+<style>
+  body {
+    font: 1.2rem system-ui, sans-serif;
+    margin: 1rem;
+  }
 
-  <script type="module">
-    const button = document.querySelector('#go');
-    const status = document.querySelector('#status');
+  button {
+    font: inherit;
+    padding: 1rem 2rem;
+    margin: 0 .5rem .5rem 0;
+  }
 
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      status.textContent = 'Requesting microphone access…';
+  pre {
+    white-space: pre-wrap;
+  }
+</style>
+<button id="go">Start</button>
+<button id="stop">Stop</button>
+<pre id="log"></pre>
+<script type="module">
+  const $ = s => document.querySelector(s);
+  const log = t => { $('#log').textContent += t + '\n'; };
+  let stream, ctx;
 
-      try {
-        // Request permission first so device labels are available.
-        const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        permissionStream.getTracks().forEach(track => track.stop());
+  function stop() {
+    stream?.getTracks().forEach(t => t.stop());
+    ctx?.close();
+    stream = ctx = undefined;
+    $('#go').disabled = false;
+  }
 
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        const inputs = devices.filter(device => device.kind === 'audioinput');
-        const usbMic = inputs.find(device => /usb/i.test(device.label));
+  $('#stop').onclick = () => { stop(); log('Stopped'); };
 
-        if (!usbMic) {
-          status.textContent = inputs.length
-            ? `No USB microphone found. Available inputs: ${inputs.map(device => device.label || 'Microphone').join(', ')}`
-            : 'No microphone inputs found.';
-          return;
-        }
+  $('#go').onclick = async () => {
+    $('#go').disabled = true;
+    $('#log').textContent = '';
+    try {
+      // Create within the user gesture so playback is allowed
+      ctx = new AudioContext({ latencyHint: 'interactive' });
 
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            deviceId: { exact: usbMic.deviceId },
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false
-          }
-        });
-        const context = new AudioContext({ latencyHint: 'interactive' });
-        context.createMediaStreamSource(stream).connect(context.destination);
-        await context.resume();
-        status.textContent = `Connected: ${usbMic.label}`;
-      } catch (error) {
-        status.textContent = `Could not connect microphone: ${error.message}`;
-      } finally {
-        button.disabled = false;
+      // Ask permission first so device labels are visible
+      const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+      tmp.getTracks().forEach(t => t.stop());
+
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter(d => d.kind === 'audioinput');
+      log('Inputs:\n' + inputs.map(d => '- ' + d.label).join('\n'));
+
+      const usb = inputs.find(d => /usb/i.test(d.label));
+      if (!usb) {
+        log('No input with "USB" in its name.');
+        stop();
+        return;
       }
-    });
-  </script>
-</body>
+
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: { exact: usb.deviceId },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
+      ctx.createMediaStreamSource(stream).connect(ctx.destination);
+      await ctx.resume();
+      log('\nPlaying: ' + usb.label);
+    } catch (err) {
+      stop();
+      log(`${err.name}: ${err.message}`);
+    }
+  };
+</script>
+
 </html>
