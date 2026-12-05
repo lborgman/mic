@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Connect a mic</title>
+</head>
+<body>
+  <main>
+    <h1>Connect a mic</h1>
+    <p>Select Start to grant microphone access and connect the first USB microphone found.</p>
+    <button id="go" type="button">Start</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+
+  <script type="module">
+    const button = document.querySelector('#go');
+    const status = document.querySelector('#status');
+
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      status.textContent = 'Requesting microphone access…';
+
+      try {
+        // Request permission first so device labels are available.
+        const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        permissionStream.getTracks().forEach(track => track.stop());
+
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const inputs = devices.filter(device => device.kind === 'audioinput');
+        const usbMic = inputs.find(device => /usb/i.test(device.label));
+
+        if (!usbMic) {
+          status.textContent = inputs.length
+            ? `No USB microphone found. Available inputs: ${inputs.map(device => device.label || 'Microphone').join(', ')}`
+            : 'No microphone inputs found.';
+          return;
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            deviceId: { exact: usbMic.deviceId },
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+        const context = new AudioContext({ latencyHint: 'interactive' });
+        context.createMediaStreamSource(stream).connect(context.destination);
+        await context.resume();
+        status.textContent = `Connected: ${usbMic.label}`;
+      } catch (error) {
+        status.textContent = `Could not connect microphone: ${error.message}`;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
