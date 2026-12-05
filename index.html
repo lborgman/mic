@@ -7,14 +7,33 @@
 <meta name="theme-color" content="#1f4e79">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <style>
-  body { font: 1.2rem system-ui, sans-serif; margin: 1rem; }
-  button { font: inherit; padding: 1rem 2rem; margin: 0 .5rem .5rem 0; }
-  pre { white-space: pre-wrap; }
-  h1 { display: flex; align-items: center; gap: .5rem; }
-  h1 img { border-radius: .6rem; }
+  body {
+    font: 1.2rem system-ui, sans-serif;
+    margin: 1rem;
+  }
+
+  button {
+    font: inherit;
+    padding: 1rem 2rem;
+    margin: 0 .5rem .5rem 0;
+  }
+
+  pre {
+    white-space: pre-wrap;
+  }
+
+  h1 {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+  }
+
+  h1 img {
+    border-radius: .6rem;
+  }
 </style>
 <h1><img src="icon.svg" alt="" width="48" height="48"> Remote Mic</h1>
-<div>version 1.1.3</div>
+<div>version 1.2.0</div>
 <p>
   Plays the sound from an external microphone through your phone's audio output,
   such as headphones or hearing aids.
@@ -31,77 +50,109 @@
 <button id="stop">Stop</button>
 <pre id="log"></pre>
 <script type="module">
-const $ = s => document.querySelector(s);
-const log = t => { $('#log').textContent += t + '\n'; };
-let stream, ctx, lock;
+  const $ = s => document.querySelector(s);
+  const log = t => { $('#log').textContent += t + '\n'; };
+  let stream, ctx, lock;
 
-async function keepScreenOn() {
-  if (!stream || document.visibilityState !== 'visible') return;
-  try { lock = await navigator.wakeLock.request('screen'); }
-  catch (err) { log(`Wake lock: ${err.message}`); }
-}
-
-// Shows what changes when the page is hidden
-function report(event) {
-  if (!stream) return;
-  const [track] = stream.getAudioTracks();
-  log(`${new Date().toLocaleTimeString()} ${event}: ${document.visibilityState}, ` +
-      `context ${ctx.state}, track ${track.readyState}, muted ${track.muted}`);
-}
-
-document.addEventListener('visibilitychange', () => {
-  report('visibility');
-  keepScreenOn();
-});
-
-function stop() {
-  stream?.getTracks().forEach(t => t.stop());
-  ctx?.close();
-  lock?.release();
-  lock = undefined;
-  stream = ctx = undefined;
-  $('#go').disabled = false;
-}
-
-$('#stop').onclick = () => { stop(); log('Stopped'); };
-
-$('#go').onclick = async () => {
-  $('#go').disabled = true;
-  $('#log').textContent = '';
-  try {
-    // Create within the user gesture so playback is allowed
-    ctx = new AudioContext({latencyHint: 'interactive'});
-
-    // Ask permission first so device labels are visible
-    const tmp = await navigator.mediaDevices.getUserMedia({audio: true});
-    tmp.getTracks().forEach(t => t.stop());
-
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const inputs = devices.filter(d => d.kind === 'audioinput');
-    log('Inputs:\n' + inputs.map(d => '- ' + d.label).join('\n'));
-
-    const usb = inputs.find(d => /usb/i.test(d.label));
-    if (!usb) log('No input with "USB" in its name, trying the default input.');
-
-    stream = await navigator.mediaDevices.getUserMedia({audio: {
-      ...(usb && {deviceId: {exact: usb.deviceId}}),
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false
-    }});
-    ctx.createMediaStreamSource(stream).connect(ctx.destination);
-    await ctx.resume();
-    const [track] = stream.getAudioTracks();
-    track.onmute = () => report('mute');
-    track.onunmute = () => report('unmute');
-    track.onended = () => report('ended');
-    ctx.onstatechange = () => report('statechange');
-    await keepScreenOn();
-    log('\nPlaying: ' + stream.getAudioTracks()[0].label);
-  } catch (err) {
-    stop();
-    log(`${err.name}: ${err.message}`);
+  // A looping silent WAV (10 s, 8 kHz, 8 bit mono), so Chrome sees ordinary media playback
+  function silentWav(seconds = 10, rate = 8000) {
+    const size = seconds * rate;
+    const bytes = new Uint8Array(44 + size).fill(128, 44);
+    const view = new DataView(bytes.buffer);
+    const text = (at, t) => [...t].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF'); view.setUint32(4, 36 + size, true); text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate, true);
+    view.setUint16(32, 1, true); view.setUint16(34, 8, true);
+    text(36, 'data'); view.setUint32(40, size, true);
+    return new Blob([bytes], { type: 'audio/wav' });
   }
-};
+
+  const carrier = new Audio(URL.createObjectURL(silentWav()));
+  carrier.loop = true;
+
+  async function keepScreenOn() {
+    if (!stream || document.visibilityState !== 'visible') return;
+    try { lock = await navigator.wakeLock.request('screen'); }
+    catch (err) { log(`Wake lock: ${err.message}`); }
+  }
+
+  // Shows what changes when the page is hidden
+  function report(event) {
+    if (!stream) return;
+    const [track] = stream.getAudioTracks();
+    log(`${new Date().toLocaleTimeString()} ${event}: ${document.visibilityState}, ` +
+      `context ${ctx.state}, track ${track.readyState}, muted ${track.muted}`);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    report('visibility');
+    keepScreenOn();
+  });
+
+  function stop() {
+    carrier.pause();
+    navigator.mediaSession.metadata = null;
+    stream?.getTracks().forEach(t => t.stop());
+    ctx?.close();
+    lock?.release();
+    lock = undefined;
+    stream = ctx = undefined;
+    $('#go').disabled = false;
+  }
+
+  $('#stop').onclick = () => { stop(); log('Stopped'); };
+
+  $('#go').onclick = async () => {
+    $('#go').disabled = true;
+    $('#log').textContent = '';
+    try {
+      // Must start within the user gesture
+      carrier.play().catch(err => log(`Silent audio: ${err.message}`));
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: 'Remote Mic',
+        artwork: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }]
+      });
+      for (const action of ['pause', 'stop']) {
+        navigator.mediaSession.setActionHandler(action, () => { stop(); log('Stopped'); });
+      }
+
+      // Create within the user gesture so playback is allowed
+      ctx = new AudioContext({ latencyHint: 'interactive' });
+
+      // Ask permission first so device labels are visible
+      const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+      tmp.getTracks().forEach(t => t.stop());
+
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter(d => d.kind === 'audioinput');
+      log('Inputs:\n' + inputs.map(d => '- ' + d.label).join('\n'));
+
+      const usb = inputs.find(d => /usb/i.test(d.label));
+      if (!usb) log('No input with "USB" in its name, trying the default input.');
+
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          ...(usb && { deviceId: { exact: usb.deviceId } }),
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
+      ctx.createMediaStreamSource(stream).connect(ctx.destination);
+      await ctx.resume();
+      const [track] = stream.getAudioTracks();
+      track.onmute = () => report('mute');
+      track.onunmute = () => report('unmute');
+      track.onended = () => report('ended');
+      ctx.onstatechange = () => report('statechange');
+      await keepScreenOn();
+      log('\nPlaying: ' + stream.getAudioTracks()[0].label);
+    } catch (err) {
+      stop();
+      log(`${err.name}: ${err.message}`);
+    }
+  };
 </script>
+
 </html>
