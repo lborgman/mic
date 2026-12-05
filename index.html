@@ -52,15 +52,11 @@
       log('Inputs:\n' + inputs.map(d => '- ' + d.label).join('\n'));
 
       const usb = inputs.find(d => /usb/i.test(d.label));
-      if (!usb) {
-        log('No input with "USB" in its name.');
-        stop();
-        return;
-      }
+      if (!usb) log('No input with "USB" in its name, trying the default input.');
 
       stream = await navigator.mediaDevices.getUserMedia({
         audio: {
-          deviceId: { exact: usb.deviceId },
+          ...(usb && { deviceId: { exact: usb.deviceId } }),
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false
@@ -68,7 +64,7 @@
       });
       ctx.createMediaStreamSource(stream).connect(ctx.destination);
       await ctx.resume();
-      log('\nPlaying: ' + usb.label);
+      log('\nPlaying: ' + stream.getAudioTracks()[0].label);
     } catch (err) {
       stop();
       log(`${err.name}: ${err.message}`);
